@@ -59,7 +59,7 @@ const P = {
   pyramidMinReserveSol: 25,
   pyramidMinVelocitySol: 0.5,
   pyramidMinPnl: 0.2, // never average down: extra tranches only on a position already in profit
-  pyramidReserveExpansion: 1.5, // pyramids only once the reserve has expanded well past entry
+  pyramidReserveExpansion: 1.35, // pyramids only once the reserve has expanded well past entry
   bundleEntryVelocitySol: 5, // bundle-launched coins must prove exceptional demand to enter core
   bundleEntryMinBuyers: 10,
   bundleEntryMaxAgeSlots: 400, // a bundle coin still grinding after 400 slots is a trap, not a runner
@@ -75,7 +75,8 @@ const P = {
   // fees and whipsaws bleed the portfolio.
   reentryCooldownSlots: 800,
   breadthReentryCooldownSlots: 150, // a stalled probe must not block the core entry it discovered
-  upgradeReserveSol: 25, // a held probe upgrades to core sizing at the same mark as a core entry
+  upgradeReserveSol: 22, // a held, winning probe upgrades to core sizing just before the core mark
+  upgradeMinPnl: 0.3,
 
   // breadth tier: early probes on coins building toward core shape
   breadthReserveSol: 8,
@@ -528,7 +529,12 @@ await runBot({
       const c = coins.get(mint);
 
       if (pt.tier === 'breadth') {
+        let probePnl = -1;
+        if (curve.virtual_token_reserves > 0n && holding.cost_lamports > 0n) {
+          probePnl = solOf((holding.token_amount * curve.virtual_quote_reserves) / curve.virtual_token_reserves) / solOf(holding.cost_lamports) - 1;
+        }
         const upgradeable =
+          probePnl >= P.upgradeMinPnl &&
           reserveSol >= P.upgradeReserveSol &&
           reserveSol < P.coreUpgradeReserveMaxSol &&
           m.ageSlots >= P.coreMinAgeSlots &&
