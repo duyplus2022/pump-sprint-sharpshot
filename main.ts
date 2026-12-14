@@ -56,7 +56,7 @@ const P = {
   pyramidPeakWindowSlots: 45,
   pyramidSellShareMax: 0.45,
   pyramidMinReserveVsPeak: 0.93,
-  pyramidMinReserveSol: 25,
+  pyramidMinReserveSol: 35, // variant B: pyramids only on proven runners at 35+ SOL of reserve
   pyramidMinVelocitySol: 0.5,
   pyramidMinPnl: 0.35, // never average down: extra tranches only on a position already in profit
   pyramidReserveExpansion: 1.35, // pyramids only once the reserve has expanded well past entry
@@ -113,12 +113,12 @@ const P = {
   stallSlots: 150,
   stallPnlMax: 0.5,
   stallNoProgressSlots: 120, // a runner pausing 45 slots (~10s) is resting, not finished
-  tp1Pnl: 0.8,
+  tp1Pnl: 0.7,
   tp1SellFrac: 0.35,
-  tp2Pnl: 2.0,
+  tp2Pnl: 1.5,
   tp2SellFrac: 0.3,
-  trailArmPnl: 0.8,
-  trailDropFrac: 0.35,
+  trailArmPnl: 0.7,
+  trailDropFrac: 0.3,
 };
 
 // ---------------------------------------------------------------- per-coin tracking
