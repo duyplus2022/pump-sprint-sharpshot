@@ -113,12 +113,12 @@ const P = {
   stallSlots: 150,
   stallPnlMax: 0.5,
   stallNoProgressSlots: 120, // a runner pausing 45 slots (~10s) is resting, not finished
-  tp1Pnl: 0.7,
+  tp1Pnl: 0.8,
   tp1SellFrac: 0.35,
-  tp2Pnl: 1.5,
+  tp2Pnl: 2.0,
   tp2SellFrac: 0.3,
-  trailArmPnl: 0.7,
-  trailDropFrac: 0.3,
+  trailArmPnl: 0.8,
+  trailDropFrac: 0.35,
 };
 
 // ---------------------------------------------------------------- per-coin tracking
