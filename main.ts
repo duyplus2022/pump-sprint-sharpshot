@@ -28,47 +28,77 @@ const P = {
   buyCutoffSeconds: 19_008, // 5.28h
   buyCutoffSlotsFallback: 88_000,
 
-  // core tier
+  // Launch-bundle delay: a coin whose first 3 slots already bought this much SOL was
+  // bundle-launched; its own wallets typically dump within ~35 slots, so entries wait
+  // until the coin is older than bundleDelaySlots (a bundle launch that survives and
+  // keeps climbing is a genuine runner and becomes eligible then).
+  bundleLaunchSol: 12,
+  bundleDelaySlots: 40,
+
+  // core tier: the graduation runners. They live for hundreds of slots with heavy
+  // two-way flow, so the age window is wide and the sell-share cap is loose; what
+  // qualifies a coin is a high reserve held near its peak with fresh net buying.
   coreReserveSol: 25,
-  coreMaxAgeSlots: 75,
-  coreVelocitySol: 2,
-  coreVelocityStrongSol: 5,
-  coreSellShareMax: 0.2,
-  coreMinBuyers: 3,
-  coreFirstSol: 0.3,
-  coreFirstStrongSol: 0.45,
+  coreReserveMaxSol: 80, // above this the graduation price is already paid; entering buys the top
+  coreMinAgeSlots: 12,
+  coreMaxAgeSlots: 800,
+  coreUpgradeMaxAgeSlots: 800,
+  coreVelocitySol: 1.0,
+  coreVelocityStrongSol: 4,
+  coreSellShareMax: 0.4,
+  coreMinBuyers: 5,
+  coreMinTrades: 20,
+  coreMinReserveVsPeak: 0.85,
+  coreFirstSol: 0.45,
+  coreFirstStrongSol: 0.6,
   pyramidSol: 0.6,
-  pyramidPeakWindowSlots: 30,
-  pyramidSellShareMax: 0.4,
-  pyramidMinReserveVsPeak: 0.9,
+  pyramidPeakWindowSlots: 40,
+  pyramidSellShareMax: 0.45,
+  pyramidMinReserveVsPeak: 0.88,
+  pyramidMinReserveSol: 35, // only proven runners earn extra tranches
+  pyramidMinVelocitySol: 1.5,
   maxTranches: 6,
-  maxExposureSol: 3.0,
-  buyCooldownSlots: 4,
+  maxExposureSol: 1.6,
+  buyCooldownSlots: 6,
+  // after a full exit, a coin rests before it may be entered again; a rug/stop exit
+  // bans it for the rest of the window. Re-entering the same coin repeatedly is how
+  // fees and whipsaws bleed the portfolio.
+  reentryCooldownSlots: 400,
 
-  // breadth tier
-  breadthReserveSol: 8,
-  breadthVelocitySol: 1,
-  breadthSellShareMax: 0.15,
-  breadthMaxAgeSlots: 150,
-  breadthSol: 0.06,
-  breadthStallSlots: 45,
+  // breadth tier: early probes on coins building toward core shape
+  breadthReserveSol: 10,
+  breadthVelocitySol: 0.8,
+  breadthSellShareMax: 0.3,
+  breadthMinBuyers: 4,
+  breadthMinTrades: 15,
+  breadthMinAgeSlots: 12,
+  breadthMaxAgeSlots: 400,
+  breadthMinReserveVsPeak: 0.85,
+  breadthSol: 0.05, // probes stay small: their job is discovery and turnover, core carries size
+  breadthStallSlots: 60,
 
-  // exits
-  rugSellShare10: 0.7,
-  rugReserveDrop: 0.25, // reserve falls > 25% from a peak made within rugPeakWindowSlots
-  rugPeakWindowSlots: 20,
+  // exits: wide enough to ride a runner's mid-run dips, decisive on rug signatures.
+  // A runner at 30-70 SOL of reserve routinely sheds a fifth of its reserve in a few
+  // slots and recovers; only a collapse-scale move counts as a rug here.
+  rugSellShare10: 0.85,
+  rugSellShareMinSol: 6, // the share only counts when a real sell wave backs it
+  rugBigSell10Sol: 16, // a sell wave this large inside 10 slots is a dev dump signature
+  rugReserveDrop: 0.4, // reserve falls > 40% from a peak made within rugPeakWindowSlots
+  rugPeakWindowSlots: 25,
   preGradReserveSol: 83,
-  distSellShare60: 0.55,
-  distNetFlow60Sol: -0.8,
-  stopLossPnl: -0.3,
-  stallSlots: 120,
-  stallPnlMax: 0.5,
-  tp1Pnl: 0.8,
+  distSellShare60: 0.7,
+  distNetFlow60Sol: -4,
+  distMaxReserveVsPeak: 0.85, // churn near the highs is not distribution; a breakdown is
+  stopLossPnl: -0.32,
+  stallSlots: 200,
+  stallPnlMax: 0.3,
+  stallNoProgressSlots: 120,
+  tp1Pnl: 0.4,
   tp1SellFrac: 0.35,
-  tp2Pnl: 2.0,
-  tp2SellFrac: 0.3,
-  trailArmPnl: 0.8,
-  trailDropFrac: 0.35,
+  tp2Pnl: 1.1,
+  tp2SellFrac: 0.35,
+  trailArmPnl: 0.4,
+  trailDropFrac: 0.3,
 };
 
 // ---------------------------------------------------------------- per-coin tracking
@@ -86,6 +116,7 @@ interface CoinTrack {
   peakReserveSol: number;
   peakReserveSlot: number;
   lastTradeSlot: number;
+  launchBuySol: number; // buy SOL inside the coin's first 3 slots (bundle-launch signature)
 }
 
 interface PosTrack {
@@ -105,14 +136,18 @@ interface Metrics {
   ageSlots: number;
   velocity30: number; // net buy SOL over the last 30 slots
   netFlow60: number;
+  netFlow15: number;
   sellShare60: number;
   sellShare10: number;
+  sell10Sol: number;
   buyers60: number;
   peakWithin30: boolean;
+  reserveVsPeak: number; // current reserve as a fraction of its peak (1 = at the peak)
 }
 
 const coins = new Map<string, CoinTrack>();
 const posTracks = new Map<string, PosTrack>();
+const reentryBlockedUntil = new Map<string, number>();
 const pendingTier = new Map<string, 'core' | 'breadth'>();
 const orderMeta = new Map<string, { mint: string; kind: 'buy' | 'sell' }>();
 
@@ -125,6 +160,12 @@ function solOf(lamports: bigint): number {
   return Number(lamports) / 1e9;
 }
 
+/** True while a bundle-launched coin is still inside its likely dev-dump window. */
+function bundleDelayed(mint: string, ageSlots: number): boolean {
+  const c = coins.get(mint);
+  return c !== undefined && c.launchBuySol >= P.bundleLaunchSol && ageSlots < P.bundleDelaySlots;
+}
+
 function lamportsOf(sol: number): bigint {
   return BigInt(Math.round(sol * 1e9));
 }
@@ -132,7 +173,7 @@ function lamportsOf(sol: number): bigint {
 function coinTrack(mint: string, slot: number): CoinTrack {
   let c = coins.get(mint);
   if (c === undefined) {
-    c = { trades: [], firstSeenSlot: slot, peakReserveSol: 0, peakReserveSlot: slot, lastTradeSlot: slot };
+    c = { trades: [], firstSeenSlot: slot, peakReserveSol: 0, peakReserveSlot: slot, lastTradeSlot: slot, launchBuySol: 0 };
     coins.set(mint, c);
   }
   return c;
@@ -144,6 +185,8 @@ function metrics(mint: string, slot: number, reserveSol: number, createdSlot: nu
   let sell60 = 0;
   let buy30 = 0;
   let sell30 = 0;
+  let buy15 = 0;
+  let sell15 = 0;
   let buy10 = 0;
   let sell10 = 0;
   const buyers = new Set<string>();
@@ -157,6 +200,10 @@ function metrics(mint: string, slot: number, reserveSol: number, createdSlot: nu
       if (age < 30) {
         buy30 += t.buySol;
         sell30 += t.sellSol;
+      }
+      if (age < 15) {
+        buy15 += t.buySol;
+        sell15 += t.sellSol;
       }
       if (age < 10) {
         buy10 += t.buySol;
@@ -172,10 +219,13 @@ function metrics(mint: string, slot: number, reserveSol: number, createdSlot: nu
     ageSlots: slot - born,
     velocity30: buy30 - sell30,
     netFlow60: buy60 - sell60,
+    netFlow15: buy15 - sell15,
     sellShare60: total60 > 0 ? sell60 / total60 : 0,
     sellShare10: total10 > 0 ? sell10 / total10 : 0,
+    sell10Sol: sell10,
     buyers60: buyers.size,
     peakWithin30: c !== undefined && slot - c.peakReserveSlot <= P.pyramidPeakWindowSlots,
+    reserveVsPeak: c !== undefined && c.peakReserveSol > 0 ? reserveSol / c.peakReserveSol : 1,
   };
 }
 
@@ -207,6 +257,8 @@ await runBot({
           user: e.user,
         });
         c.lastTradeSlot = e.slot;
+        const bornSlot = state.curves.get(e.mint)?.created_slot ?? c.firstSeenSlot;
+        if (e.is_buy && e.slot - bornSlot <= 2) c.launchBuySol += amountSol;
         tradedMints.add(e.mint);
       }
     }
@@ -336,9 +388,11 @@ await runBot({
 
       const heldSlots = slot - pt.entrySlot;
       let sellAll = false;
+      let hardExit = false; // rug/distribution/stop exits ban re-entry for the window
 
       // (1) rug guard
-      if (m.sellShare10 >= P.rugSellShare10) sellAll = true;
+      if (m.sellShare10 >= P.rugSellShare10 && m.sell10Sol >= P.rugSellShareMinSol && m.netFlow15 <= -2) { sellAll = true; hardExit = true; }
+      if (m.sell10Sol >= P.rugBigSell10Sol) { sellAll = true; hardExit = true; }
       if (
         c !== undefined &&
         c.peakReserveSol > 0 &&
@@ -346,16 +400,18 @@ await runBot({
         reserveSol < c.peakReserveSol * (1 - P.rugReserveDrop)
       ) {
         sellAll = true;
+        hardExit = true;
       }
       // (2) pre-graduation: take the money before migration reprices everything
       if (reserveSol >= P.preGradReserveSol) sellAll = true;
       // (3) distribution: sellers dominate and net flow is bleeding out
-      if (m.sellShare60 >= P.distSellShare60 && m.netFlow60 <= P.distNetFlow60Sol) sellAll = true;
+      if (m.sellShare60 >= P.distSellShare60 && m.netFlow60 <= P.distNetFlow60Sol && m.reserveVsPeak < P.distMaxReserveVsPeak) { sellAll = true; hardExit = true; }
       // (4) stop-loss
-      if (priced && pnl <= P.stopLossPnl) sellAll = true;
-      // (5) stall: held long enough without a real gain (breadth probes stall faster)
-      if (priced && heldSlots >= P.stallSlots && pnl < P.stallPnlMax) sellAll = true;
-      if (pt.tier === 'breadth' && slot - pt.lastProgressSlot >= P.breadthStallSlots) sellAll = true;
+      if (priced && pnl <= P.stopLossPnl) { sellAll = true; hardExit = true; }
+      // (5) stall: held long enough without a real gain and the reserve has stopped
+      // printing fresh peaks, so the run is over rather than merely slow (breadth stalls faster)
+      if (priced && heldSlots >= P.stallSlots && pnl < P.stallPnlMax && slot - pt.lastProgressSlot >= P.stallNoProgressSlots) sellAll = true;
+      if (pt.tier === 'breadth' && slot - pt.lastProgressSlot >= P.breadthStallSlots && (!priced || pnl < P.stallPnlMax)) sellAll = true;
       // (7) trailing stop once a large gain was on the table
       if (
         priced &&
@@ -367,8 +423,12 @@ await runBot({
       }
 
       if (sellAll) {
+        console.error(
+          `exit slot=${slot} mint=${mint.slice(0, 8)} tier=${pt.tier} pnl=${pnl.toFixed(3)} held=${heldSlots} noProg=${slot - pt.lastProgressSlot} res=${reserveSol.toFixed(1)} peakRes=${(c?.peakReserveSol ?? 0).toFixed(1)} ss10=${m.sellShare10.toFixed(2)} sell10=${m.sell10Sol.toFixed(1)} ss60=${m.sellShare60.toFixed(2)} net60=${m.netFlow60.toFixed(1)} peakPnl=${pt.peakPnl.toFixed(2)}`,
+        );
         if (pushOrder({ side: 'sell', mint, token_amount: holding.token_amount, max_slippage_bps: P.slippageBps })) {
           pendingSellMints.add(mint);
+          reentryBlockedUntil.set(mint, hardExit ? slot + 100_000 : slot + P.reentryCooldownSlots);
         }
         continue;
       }
@@ -394,14 +454,15 @@ await runBot({
 
     if (!buysOpen) return orders;
 
-    // --- pyramids: add to core winners while the reserve prints fresh peaks
+    // --- pyramids: add to core winners while the reserve prints fresh peaks.
+    // A breadth probe that grows into core shape upgrades to the core tier here, so an early
+    // probe never blocks the larger core sizing on a coin that keeps running.
     for (const mint of heldMints) {
       if (orders.length >= maxOrders) break;
       const pt = posTracks.get(mint);
       const curve = state.curves.get(mint);
       const holding = state.positions.get(mint);
       if (pt === undefined || curve === undefined || holding === undefined || curve.complete) continue;
-      if (pt.tier !== 'core') continue;
       if (pendingSellMints.has(mint) || pendingBuyMints.has(mint)) continue;
       if (pt.tranches >= P.maxTranches) continue;
       if (slot - pt.lastBuySlot < P.buyCooldownSlots) continue;
@@ -410,9 +471,38 @@ await runBot({
       const reserveSol = solOf(curve.real_quote_reserves);
       const m = metrics(mint, slot, reserveSol, curve.created_slot);
       const c = coins.get(mint);
+
+      if (pt.tier === 'breadth') {
+        const upgradeable =
+          reserveSol >= P.coreReserveSol &&
+          reserveSol < P.coreReserveMaxSol &&
+          m.ageSlots >= P.coreMinAgeSlots &&
+          m.ageSlots <= P.coreUpgradeMaxAgeSlots &&
+          m.velocity30 >= P.coreVelocitySol &&
+          m.netFlow15 > 0 &&
+          m.reserveVsPeak >= P.coreMinReserveVsPeak &&
+          m.sellShare60 <= P.coreSellShareMax &&
+          m.buyers60 >= P.coreMinBuyers &&
+          !bundleDelayed(mint, m.ageSlots);
+        if (!upgradeable) continue;
+        pt.tier = 'core';
+        const firstTranche = m.velocity30 >= P.coreVelocityStrongSol ? P.coreFirstStrongSol : P.coreFirstSol;
+        const topUp = Math.min(P.pyramidSol, Math.max(firstTranche - spentSol, P.pyramidSol / 2), P.maxExposureSol - spentSol);
+        tryBuy(mint, topUp, 'core');
+        continue;
+      }
+
+      if (pt.tp1Done) continue; // a position already banking profits does not buy back in
       if (!m.peakWithin30) continue;
+      if (reserveSol < P.pyramidMinReserveSol) continue;
+      if (m.velocity30 < P.pyramidMinVelocitySol) continue;
       if (c !== undefined && c.peakReserveSol > 0 && reserveSol < c.peakReserveSol * P.pyramidMinReserveVsPeak) continue;
       if (m.sellShare60 > P.pyramidSellShareMax) continue;
+      // only add to a position that is holding its value: pyramiding a loser is averaging down
+      if (curve.virtual_token_reserves > 0n && holding.cost_lamports > 0n) {
+        const valueSol = solOf((holding.token_amount * curve.virtual_quote_reserves) / curve.virtual_token_reserves);
+        if (valueSol / solOf(holding.cost_lamports) - 1 < -0.05) continue;
+      }
       const want = Math.min(P.pyramidSol, P.maxExposureSol - spentSol);
       tryBuy(mint, want, 'core');
     }
@@ -425,6 +515,7 @@ await runBot({
     const candidates: Candidate[] = [];
     for (const mint of tradedMints) {
       if (state.positions.has(mint) || pendingBuyMints.has(mint)) continue;
+      if (slot < (reentryBlockedUntil.get(mint) ?? 0)) continue;
       const curve = state.curves.get(mint);
       if (curve === undefined || curve.complete) continue;
       const reserveSol = solOf(curve.real_quote_reserves);
@@ -437,11 +528,16 @@ await runBot({
     for (const { mint, m } of candidates) {
       if (orders.length >= maxOrders || committed >= maxPositions) break;
       if (m.reserveSol < P.coreReserveSol) continue;
+      if (m.reserveSol >= P.coreReserveMaxSol) continue;
+      if (m.ageSlots < P.coreMinAgeSlots) continue;
       if (m.ageSlots > P.coreMaxAgeSlots) continue;
       if (m.velocity30 < P.coreVelocitySol) continue;
+      if (m.netFlow15 <= 0) continue;
+      if (m.reserveVsPeak < P.coreMinReserveVsPeak) continue;
       if (m.sellShare60 > P.coreSellShareMax) continue;
       if (m.buyers60 < P.coreMinBuyers) continue;
-      if (m.velocity30 <= 0) continue;
+      if ((state.curves.get(mint)?.trades ?? 0) < P.coreMinTrades) continue;
+      if (bundleDelayed(mint, m.ageSlots)) continue;
       const want = m.velocity30 >= P.coreVelocityStrongSol ? P.coreFirstStrongSol : P.coreFirstSol;
       tryBuy(mint, want, 'core');
     }
@@ -457,7 +553,13 @@ await runBot({
       if (pendingBuyMints.has(mint) || state.positions.has(mint)) continue;
       if (m.reserveSol < P.breadthReserveSol) continue;
       if (m.velocity30 < P.breadthVelocitySol) continue;
+      if (m.netFlow15 <= 0) continue;
+      if (m.reserveVsPeak < P.breadthMinReserveVsPeak) continue;
       if (m.sellShare60 > P.breadthSellShareMax) continue;
+      if (m.buyers60 < P.breadthMinBuyers) continue;
+      if ((state.curves.get(mint)?.trades ?? 0) < P.breadthMinTrades) continue;
+      if (bundleDelayed(mint, m.ageSlots)) continue;
+      if (m.ageSlots < P.breadthMinAgeSlots) continue;
       if (m.ageSlots > P.breadthMaxAgeSlots) continue;
       if (tryBuy(mint, P.breadthSol, 'breadth')) breadthOpen += 1;
     }
@@ -466,7 +568,7 @@ await runBot({
     if (slot % 200 === 0) {
       for (const [mint, c] of coins) {
         if (state.positions.has(mint) || pendingBuyMints.has(mint)) continue;
-        if (slot - c.firstSeenSlot > 400 && slot - c.lastTradeSlot > 200) coins.delete(mint);
+        if (slot - c.firstSeenSlot > 1500 && slot - c.lastTradeSlot > 600) coins.delete(mint);
       }
     }
 
