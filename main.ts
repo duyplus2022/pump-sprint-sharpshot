@@ -113,12 +113,16 @@ const P = {
   stallSlots: 150,
   stallPnlMax: 0.5,
   stallNoProgressSlots: 120, // a runner pausing 45 slots (~10s) is resting, not finished
-  tp1Pnl: 0.6,
-  tp1SellFrac: 0.4,
+  tp1Pnl: 0.7,
+  tp1SellFrac: 0.35,
   tp2Pnl: 1.5,
   tp2SellFrac: 0.3,
-  trailArmPnl: 0.6,
-  trailDropFrac: 0.28,
+  trailArmPnl: 0.7,
+  trailDropFrac: 0.3,
+  preCoreReserveSol: 20, // exceptional strength below the core mark still earns a core tranche
+  preCoreVelocitySol: 4,
+  preCoreSellShareMax: 0.25,
+  preCoreMinBuyers: 8,
 };
 
 // ---------------------------------------------------------------- per-coin tracking
@@ -615,15 +619,22 @@ await runBot({
           `corecand slot=${slot} mint=${mint.slice(0, 8)} age=${m.ageSlots} res=${m.reserveSol.toFixed(1)} vel30=${m.velocity30.toFixed(2)} net15=${m.netFlow15.toFixed(2)} ss60=${m.sellShare60.toFixed(2)} buyers=${m.buyers60} rvp=${m.reserveVsPeak.toFixed(2)} committed=${committed}`,
         );
       }
-      if (m.reserveSol < P.coreReserveSol) continue;
+      if (m.reserveSol < P.preCoreReserveSol) continue;
       if (m.reserveSol >= P.coreReserveMaxSol) continue;
       if (m.ageSlots < P.coreMinAgeSlots) continue;
       if (m.ageSlots > P.coreMaxAgeSlots) continue;
-      if (m.velocity30 < P.coreVelocitySol) continue;
+      if (m.reserveSol < P.coreReserveSol) {
+        // below the core mark only exceptional strength qualifies
+        if (m.velocity30 < P.preCoreVelocitySol) continue;
+        if (m.sellShare60 > P.preCoreSellShareMax) continue;
+        if (m.buyers60 < P.preCoreMinBuyers) continue;
+      } else {
+        if (m.velocity30 < P.coreVelocitySol) continue;
+        if (m.sellShare60 > P.coreSellShareMax) continue;
+        if (m.buyers60 < P.coreMinBuyers) continue;
+      }
       if (m.netFlow15 <= 0) continue;
       if (m.reserveVsPeak < P.coreMinReserveVsPeak) continue;
-      if (m.sellShare60 > P.coreSellShareMax) continue;
-      if (m.buyers60 < P.coreMinBuyers) continue;
       if ((state.curves.get(mint)?.trades ?? 0) < P.coreMinTrades) continue;
       if (bundleDelayed(mint, m.ageSlots)) continue;
       const isBundle = (coins.get(mint)?.launchBuySol ?? 0) >= P.bundleLaunchSol;
