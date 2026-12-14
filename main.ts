@@ -39,7 +39,7 @@ const P = {
   // two-way flow, so the age window is wide and the sell-share cap is loose; what
   // qualifies a coin is a high reserve held near its peak with fresh net buying.
   coreReserveSol: 25,
-  coreReserveMaxSol: 50, // entering above this buys a top that already ran; pyramids carry the rest
+  coreReserveMaxSol: 38, // entering above this buys a top that already ran; pyramids carry the rest
   coreUpgradeReserveMaxSol: 65, // a held breadth probe may still upgrade higher up
   coreMinAgeSlots: 10,
   coreMaxAgeSlots: 1500, // real runners reach 25 SOL anywhere from ~150 to ~800 slots old
@@ -59,7 +59,7 @@ const P = {
   pyramidMinReserveSol: 25,
   pyramidMinVelocitySol: 0.5,
   pyramidMinPnl: 0.2, // never average down: extra tranches only on a position already in profit
-  pyramidReserveExpansion: 1.35, // pyramids only once the reserve has expanded well past entry
+  pyramidReserveExpansion: 1.5, // pyramids only once the reserve has expanded well past entry
   bundleEntryVelocitySol: 5, // bundle-launched coins must prove exceptional demand to enter core
   bundleEntryMinBuyers: 10,
   bundleEntryMaxAgeSlots: 400, // a bundle coin still grinding after 400 slots is a trap, not a runner
@@ -103,12 +103,12 @@ const P = {
   distSellShare60: 0.55,
   distNetFlow60Sol: -0.8,
   distMaxReserveVsPeak: 0.88, // two-way flow near the highs is not distribution; a breakdown is
-  distMinHeldSlots: 60, // a fresh entry's first shakeout is not distribution; the stop still guards it
+  distMinHeldSlots: 150, // a fresh entry's first shakeout is not distribution; the stop still guards it
   distHardReserveVsPeak: 0.8, // below this (or on a deep bleed) distribution is real, not a shakeout
   distHardNetFlow60Sol: -6,
   distBanReserveVsPeak: 0.65, // only a true breakdown bans re-entry; a shakeout may reclaim
   distReentryCooldownSlots: 250,
-  stopLossPnl: -0.3,
+  stopLossPnl: -0.35,
   stallSlots: 150,
   stallPnlMax: 0.5,
   stallNoProgressSlots: 120, // a runner pausing 45 slots (~10s) is resting, not finished
