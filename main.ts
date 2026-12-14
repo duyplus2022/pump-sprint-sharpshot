@@ -58,15 +58,15 @@ const P = {
   pyramidMinReserveVsPeak: 0.93,
   pyramidMinReserveSol: 25,
   pyramidMinVelocitySol: 0.5,
-  pyramidMinPnl: 0.2, // never average down: extra tranches only on a position already in profit
+  pyramidMinPnl: 0.35, // never average down: extra tranches only on a position already in profit
   pyramidReserveExpansion: 1.35, // pyramids only once the reserve has expanded well past entry
   bundleEntryVelocitySol: 5, // bundle-launched coins must prove exceptional demand to enter core
   bundleEntryMinBuyers: 10,
   bundleEntryMaxAgeSlots: 400, // a bundle coin still grinding after 400 slots is a trap, not a runner
   bundleEntryMaxReserveSol: 35,
-  maxTranches: 6,
+  maxTranches: 5,
   maxExposureSol: 3.3, // 0.3 first tranche + up to five 0.6 pyramids
-  buyCooldownSlots: 10,
+  buyCooldownSlots: 15,
   bundleMaxExposureSol: 0.9, // bundle-launched coins rug harder; cap their size until proven
   bundlePyramidMinReserveSol: 35,
   buyRetryCooldownSlots: 15, // a slippage-rejected buy means the price ran away; do not chase it
