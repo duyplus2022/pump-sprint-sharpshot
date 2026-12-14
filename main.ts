@@ -58,7 +58,8 @@ const P = {
   pyramidMinReserveVsPeak: 0.93,
   pyramidMinReserveSol: 25,
   pyramidMinVelocitySol: 0.5,
-  pyramidMinPnl: 0.1, // never average down: extra tranches only on a position already in profit
+  pyramidMinPnl: 0.2, // never average down: extra tranches only on a position already in profit
+  pyramidReserveExpansion: 1.35, // pyramids only once the reserve has expanded well past entry
   bundleEntryVelocitySol: 5, // bundle-launched coins must prove exceptional demand to enter core
   bundleEntryMinBuyers: 10,
   bundleEntryMaxAgeSlots: 400, // a bundle coin still grinding after 400 slots is a trap, not a runner
@@ -105,6 +106,8 @@ const P = {
   distMinHeldSlots: 60, // a fresh entry's first shakeout is not distribution; the stop still guards it
   distHardReserveVsPeak: 0.8, // below this (or on a deep bleed) distribution is real, not a shakeout
   distHardNetFlow60Sol: -6,
+  distBanReserveVsPeak: 0.65, // only a true breakdown bans re-entry; a shakeout may reclaim
+  distReentryCooldownSlots: 250,
   stopLossPnl: -0.3,
   stallSlots: 150,
   stallPnlMax: 0.5,
@@ -138,6 +141,7 @@ interface CoinTrack {
 interface PosTrack {
   tier: 'core' | 'breadth';
   entrySlot: number;
+  entryReserveSol: number;
   tranches: number;
   lastBuySlot: number;
   lastProgressSlot: number;
@@ -315,6 +319,7 @@ await runBot({
         posTracks.set(mint, {
           tier: pendingTier.get(mint) ?? 'core',
           entrySlot: slot,
+          entryReserveSol: solOf(state.curves.get(mint)?.real_quote_reserves ?? 0n),
           tranches: 1,
           lastBuySlot: slot,
           lastProgressSlot: slot,
@@ -468,7 +473,14 @@ await runBot({
         );
         if (pushOrder({ side: 'sell', mint, token_amount: holding.token_amount, max_slippage_bps: P.slippageBps })) {
           pendingSellMints.add(mint);
-          const cooldown = hardExit ? 100_000 : pt.tier === 'breadth' ? P.breadthReentryCooldownSlots : P.reentryCooldownSlots;
+          const cooldown =
+            reason === 'dist' && m.reserveVsPeak >= P.distBanReserveVsPeak
+              ? P.distReentryCooldownSlots
+              : hardExit
+                ? 100_000
+                : pt.tier === 'breadth'
+                  ? P.breadthReentryCooldownSlots
+                  : P.reentryCooldownSlots;
           reentryBlockedUntil.set(mint, slot + cooldown);
         }
         continue;
@@ -542,6 +554,7 @@ await runBot({
 
       if (pt.tp1Done) continue; // a position already banking profits does not buy back in
       const pyrMiss =
+        reserveSol < pt.entryReserveSol * P.pyramidReserveExpansion ? 'expand' :
         !m.peakWithin30 ? 'peakwin' :
         reserveSol < (isBundle ? P.bundlePyramidMinReserveSol : P.pyramidMinReserveSol) ? 'res' :
         m.velocity30 < P.pyramidMinVelocitySol ? 'vel' :
